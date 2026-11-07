@@ -16,10 +16,9 @@ logger = logging.getLogger(__name__)
 # Configuration
 SECRET_KEY = os.getenv("SECRET_KEY")
 if not SECRET_KEY:
-    SECRET_KEY = _secrets.token_hex(32)
-    logger.warning(
-        "SECRET_KEY not set — using auto-generated key. "
-        "Set SECRET_KEY in .env for persistent token validation."
+    raise RuntimeError(
+        "SECRET_KEY environment variable is not set. "
+        "Generate one with: python -c \"import secrets; print(secrets.token_hex(64))\""
     )
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24  # 24 hours
