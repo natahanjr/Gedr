@@ -48,7 +48,7 @@ from ai.ai_agent import GedrAgent as _DirectAgent, get_fallback as _ai_fallback
 from backend.scanner_manager import ScannerManager
 from backend.path_security import validate_scan_path, PathSecurityError
 from backend.upload_validator import validate_upload, UploadValidationError
-from database.sqlite_manager import PostgresManager
+from database.sqlite_manager import PostgresManager, _lock as _db_lock
 from reports.pdf_generator import SecurityReportGenerator
 from backend.auth import AuthHandler, get_current_user, get_current_user_optional, oauth2_scheme
 from backend.autofix_engine import AutoFixEngine
@@ -514,7 +514,7 @@ def _run_ai_summary(scan_id: str) -> None:
             f"Top findings:\n{finding_lines}"
         )
         summary = agent.generate(prompt).strip()
-        with db._lock if hasattr(db, "_lock") else threading.Lock():
+        with _db_lock:
             conn = db._connect()
             try:
                 conn.execute(
