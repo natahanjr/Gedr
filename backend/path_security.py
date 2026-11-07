@@ -116,7 +116,25 @@ def validate_scan_path(user_path: str, allow_absolute: bool = False,
             "Path traversal sequences (..) are not allowed in scan paths."
         )
 
-    return resolved
+    # Final TOCTOU guard: re-resolve and re-check the system-directory
+    # blocklist right before returning. Between the initial resolve and
+    # this point the path could have been swapped with a symlink
+    # pointing at a sensitive location.
+    try:
+        re_resolved = requested.resolve()
+    except (OSError, RuntimeError) as e:
+        raise PathSecurityError(f"Cannot re-resolve path: {e}")
+    if re_resolved != resolved:
+        raise PathSecurityError(
+            "Path changed during validation — possible symlink race."
+        )
+    resolved_str = str(re_resolved).lower()
+    for sys_path in _system_paths:
+        sp = str(sys_path).lower()
+        if resolved_str == sp or resolved_str.startswith(sp + "\\") or resolved_str.startswith(sp + "/"):
+            raise PathSecurityError(f"Cannot scan system-critical directory: {sys_path}")
+
+    return re_resolved
 
 
 def is_safe_symlink(path: Path, follow: bool = False) -> bool:
