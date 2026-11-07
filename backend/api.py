@@ -250,12 +250,22 @@ async def login(request: Request, form_data: OAuth2PasswordRequestForm = Depends
     _check_login_lockout(form_data.username)
     user = db.get_user(form_data.username)
     if not user or not AuthHandler.verify_password(form_data.password, user["hashed_password"]):
-        _failed_logins[form_data.username].append(time.time())
+        times = _load_login_state(form_data.username)
+        times.append(time.time())
+        _save_login_state(form_data.username, times)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
         )
-    _failed_logins.pop(form_data.username, None)
+    # Successful login clears the failure record.
+    sf = _login_state_file(form_data.username)
+    if sf is not None:
+        try:
+            sf.unlink(missing_ok=True)
+        except OSError:
+            pass
+    with _failed_logins_lock:
+        _failed_logins.pop(form_data.username, None)
 
     access_token = AuthHandler.create_access_token(data={"sub": user["username"], "role": user["role"]})
     return {"access_token": access_token, "token_type": "bearer", "role": user["role"]}
