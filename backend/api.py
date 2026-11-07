@@ -14,6 +14,7 @@ Endpoints:
 Run:  uvicorn backend.api:app --host 0.0.0.0 --port 8000
 """
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -27,6 +28,7 @@ import uuid
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import urlparse
 
 import requests
 
@@ -65,7 +67,13 @@ _BLOCKED_NETWORKS = [
 
 
 def _validate_scan_target(target: str) -> str:
-    """Validate external scan target; reject private/reserved IPs."""
+    """Validate external scan target; reject private/reserved IPs.
+
+    Uses urlparse to extract the bare hostname (stripping scheme,
+    userinfo and port) so that targets like ``http://127.0.0.1:22``
+    or ``http://attacker@127.0.0.1`` cannot bypass the private-IP
+    blocklist by causing DNS resolution to fail.
+    """
     target = target.strip()
     if not target:
         raise HTTPException(400, "Target is required")
@@ -73,28 +81,81 @@ def _validate_scan_target(target: str) -> str:
         raise HTTPException(400, "Target too long")
     if re.search(r'[;&|`$(){}\n\r]', target):
         raise HTTPException(400, "Target contains invalid characters")
-    host = target.split("/")[2] if "//" in target else target.split(":")[0]
+
+    # Extract the bare hostname, dropping scheme/userinfo/port.
+    parsed = urlparse(target if "://" in target else "//" + target)
+    host = parsed.hostname
+    if not host:
+        # Fallback: treat the target as a bare hostname (strip port).
+        host = target.split(":")[0].split("/")[0]
+    if not host:
+        raise HTTPException(400, "Cannot parse target host")
+
     try:
         ip = ipaddress.ip_address(socket.gethostbyname(host))
-        for net in _BLOCKED_NETWORKS:
-            if ip in net:
-                raise HTTPException(403, "Scanning private/reserved targets is not allowed")
     except socket.gaierror:
-        pass
+        raise HTTPException(400, f"Cannot resolve host: {host}")
+
+    for net in _BLOCKED_NETWORKS:
+        if ip in net:
+            raise HTTPException(403, "Scanning private/reserved targets is not allowed")
+
     return target
 
 
 # --- Account lockout ---------------------------------------------------
-_failed_logins: dict[str, list[float]] = defaultdict(list)
 _LOGIN_LOCKOUT_THRESHOLD = 10
 _LOGIN_LOCKOUT_WINDOW = 900  # 15 minutes
+
+# Optional file-backed state dir shared with the rate limiter, so
+# login-failure tracking is visible across workers/processes.
+_LOGIN_STATE_DIR = os.getenv("CCI_LOGIN_STATE_DIR") or os.getenv("CCI_RATE_LIMIT_STATE_DIR")
+_LOGIN_STATE_PATH: Path | None = Path(_LOGIN_STATE_DIR) if _LOGIN_STATE_DIR else None
+
+_failed_logins: dict[str, list[float]] = defaultdict(list)
+_failed_logins_lock = threading.Lock()
+
+
+def _login_state_file(username: str) -> Path | None:
+    if _LOGIN_STATE_PATH is None:
+        return None
+    safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in username)
+    return _LOGIN_STATE_PATH / f"login_{safe}.json"
+
+
+def _load_login_state(username: str) -> list[float]:
+    sf = _login_state_file(username)
+    if sf is None:
+        with _failed_logins_lock:
+            return list(_failed_logins[username])
+    try:
+        return json.loads(sf.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError):
+        return []
+
+
+def _save_login_state(username: str, times: list[float]) -> None:
+    sf = _login_state_file(username)
+    if sf is None:
+        with _failed_logins_lock:
+            _failed_logins[username] = times
+        return
+    try:
+        sf.write_text(json.dumps(times), encoding="utf-8")
+    except OSError:
+        pass
+    with _failed_logins_lock:
+        _failed_logins[username] = times
 
 
 def _check_login_lockout(username: str):
     now = time.time()
-    _failed_logins[username] = [t for t in _failed_logins[username] if now - t < _LOGIN_LOCKOUT_WINDOW]
-    if len(_failed_logins[username]) >= _LOGIN_LOCKOUT_THRESHOLD:
+    times = _load_login_state(username)
+    times = [t for t in times if now - t < _LOGIN_LOCKOUT_WINDOW]
+    if len(times) >= _LOGIN_LOCKOUT_THRESHOLD:
+        _save_login_state(username, times)
         raise HTTPException(429, "Account temporarily locked due to too many failed attempts")
+    _save_login_state(username, times)
 
 app = FastAPI(
     title="Gədr API",
