@@ -188,23 +188,33 @@ class ScannerManager:
         return files
 
     def scan_path(self, source: Path, use_ai: bool = True, max_findings: int = 500) -> dict:
-        """Run a full scan over a directory (or single file) and persist it."""
+        """Run a full scan over a directory (or single file) and persist it.
+
+        When ``source`` is a single file, only that file is scanned —
+        the containing directory is NOT walked.
+        """
         source = Path(source)
         if source.is_file():
-            source = source.parent  # scan the containing dir, but limit below
+            if not detect_language(source.name):
+                raise ValueError(f"Unsupported file type: {source.suffix}")
+            scan_root = source.parent
+            files = [source]
+            project_name = source.name
+        else:
+            scan_root = source
+            files = self.collect_files(source)
+            project_name = source.name
 
-        files = self.collect_files(source)
-        project_name = source.name
         language = self._dominant_language(files) or "unknown"
 
-        project_id = self.db.create_project(project_name, language, str(source))
+        project_id = self.db.create_project(project_name, language, str(scan_root))
         scan_id = self.db.create_scan(project_id)
 
         findings: list[dict] = []
         with self._lock:
 
             def _scan_file(f: Path):
-                rel = str(f.relative_to(source))
+                rel = str(f.relative_to(scan_root))
                 lang = detect_language(f.name)
                 if lang is None:
                     return []
@@ -234,12 +244,12 @@ class ScannerManager:
                     pass
 
             # External tools (best effort, only if installed)
-            findings.extend(self._run_external_tools(source, language))
+            findings.extend(self._run_external_tools(scan_root, language))
             
             # Dependency vulnerability scanning
             try:
                 dep_scanner = DependencyScanner()
-                findings.extend(dep_scanner.scan_path(source))
+                findings.extend(dep_scanner.scan_path(scan_root))
             except Exception:
                 pass
 
