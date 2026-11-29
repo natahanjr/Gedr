@@ -42,6 +42,7 @@ class AutoFixEngine:
         new_code: str,
         line: int = 0,
         dry_run: bool = False,
+        project_root: Path | None = None,
     ) -> tuple[bool, str]:
         """
         Replace ``old_code`` with ``new_code`` in ``file_path`` using
@@ -53,17 +54,20 @@ class AutoFixEngine:
         if not file_path.is_file():
             return False, f"File not found: {file_path}"
 
-        try:
-            content = file_path.read_text(encoding="utf-8", errors="replace")
-        except OSError as e:
-            return False, f"Cannot read file: {e}"
-
         # --- Safety: file must be inside project root ------------------
         try:
             file_resolved = file_path.resolve()
-            # Caller should have already set project_root; we check here too
-        except OSError as e:
+            if project_root is not None:
+                root_resolved = project_root.resolve()
+                if not file_resolved.is_relative_to(root_resolved):
+                    return False, f"Refused: file is outside the project root: {file_path}"
+        except (OSError, RuntimeError) as e:
             return False, f"Cannot resolve path: {e}"
+
+        try:
+            content = file_resolved.read_text(encoding="utf-8", errors="replace")
+        except OSError as e:
+            return False, f"Cannot read file: {e}"
 
         # --- Safety: don't rewrite more than MAX_LINE_CHANGE_RATIO -----
         old_lines = old_code.count("\n") + 1
@@ -109,7 +113,7 @@ class AutoFixEngine:
             )
 
         try:
-            file_path.write_text(new_content, encoding="utf-8")
+            file_resolved.write_text(new_content, encoding="utf-8")
         except OSError as e:
             return False, f"Failed to write file: {e}"
 
@@ -135,6 +139,7 @@ class AutoFixEngine:
                 rec["secure_code"],
                 line=f.get("line", 0),
                 dry_run=True,
+                project_root=project_path,
             )
             plan.append({
                 "file": rel,
@@ -177,7 +182,8 @@ class AutoFixEngine:
         for fix in fixes:
             target = (project_path / fix["file"]).resolve()
             ok, msg = self.apply_fix_to_file(
-                target, fix["old_code"], fix["new_code"], dry_run=False
+                target, fix["old_code"], fix["new_code"], dry_run=False,
+                project_root=project_path,
             )
             if ok:
                 applied.append(target)
