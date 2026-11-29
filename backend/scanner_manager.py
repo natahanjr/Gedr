@@ -121,9 +121,12 @@ class RiskEngine:
         if not findings:
             return 100
         penalty = sum(self.PENALTY.get(f.get("severity", "Low"), 2) for f in findings)
-        # Scale penalty by project size so a single file with one medium issue
-        # is not unfairly graded against a large codebase.
-        scale = 1.0 if total_files <= 1 else max(0.4, 10.0 / total_files)
+        # Scale penalty by project size so a single issue is not unfairly
+        # graded against a large codebase. The scale must never exceed 1.0:
+        # 10.0 / total_files is > 1 for projects with 2-9 files, which would
+        # multiply the penalty and make identical findings grade differently
+        # depending on project size.
+        scale = 1.0 if total_files <= 1 else min(1.0, max(0.4, 10.0 / total_files))
         return max(0, 100 - round(penalty * scale))
 
     def grade(self, score: int) -> str:

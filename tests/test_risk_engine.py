@@ -105,6 +105,13 @@ class TestRiskEngineScoring:
         assert score_single == 70  # 100 - 30
         assert score_large == 88   # 100 - (30 * 0.4) = 88
 
+    @pytest.mark.parametrize("total_files", [2, 3, 5, 9])
+    def test_scaling_never_amplifies_penalty(self, risk_engine, total_files):
+        """Small multi-file projects must not be penalised more than one file."""
+        findings = [{"severity": "Critical"}]  # 30 points
+        score = risk_engine.compute_security_score(findings, total_files=total_files)
+        assert score == 70  # 100 - 30 * 1.0
+
     def test_scaling_with_project_size_min(self, risk_engine):
         """Scaling has a minimum of 0.4."""
         findings = [{"severity": "Critical"}]
