@@ -8,11 +8,9 @@ python-multipart>=0.0.9
 requests>=2.31.0
 fpdf2>=2.7.9
 python-jose>=3.3.0
-passlib[bcrypt]>=1.7.4
-# passlib 1.7.4 is incompatible with bcrypt>=4.1 (removed __about__
-# attribute breaks passlib's backend detection). Pin until passlib
-# releases a fix.
-bcrypt==4.0.1
+# Passwords are hashed with bcrypt directly (backend/auth.py); passlib
+# 1.7.4 is incompatible with bcrypt >= 4.1 and is no longer used.
+bcrypt>=4.0.1
 
 # --- Required by code shipped in this repo ---
 pyyaml>=6.0                 # backend/custom_rule_engine.py (imported at backend startup)

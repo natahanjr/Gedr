@@ -6,8 +6,8 @@ import os
 import secrets as _secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+import bcrypt
 from jose import JWTError, jwt
-from passlib.context import CryptContext
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 
@@ -23,8 +23,16 @@ if not SECRET_KEY:
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24  # 24 hours
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="api/auth/login")
+
+# bcrypt itself caps passwords at 72 bytes. Use it directly instead of
+# passlib: passlib 1.7.4 is incompatible with bcrypt >= 4.1 (its backend
+# probe hashes a 72-byte test string, which newer releases reject).
+_BCRYPT_MAX_BYTES = 72
+
+
+def _password_bytes(password: str) -> bytes:
+    return password.encode("utf-8")[:_BCRYPT_MAX_BYTES]
 
 # Token blacklist (in-memory; survives across requests but not restarts)
 _token_blacklist: set[str] = set()
@@ -33,11 +41,19 @@ _token_blacklist: set[str] = set()
 class AuthHandler:
     @staticmethod
     def get_password_hash(password: str) -> str:
-        return pwd_context.hash(password)
+        return bcrypt.hashpw(
+            _password_bytes(password), bcrypt.gensalt()
+        ).decode("utf-8")
 
     @staticmethod
     def verify_password(plain_password: str, hashed_password: str) -> bool:
-        return pwd_context.verify(plain_password, hashed_password)
+        try:
+            return bcrypt.checkpw(
+                _password_bytes(plain_password), hashed_password.encode("utf-8")
+            )
+        except (ValueError, TypeError, AttributeError):
+            # Malformed legacy hash: treat as a failed login, never a crash.
+            return False
 
     @staticmethod
     def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):

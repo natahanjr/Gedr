@@ -285,8 +285,8 @@ async def register(request: Request, username: str = Form(...), password: str = 
     # Password validation
     if len(password) < 8:
         raise HTTPException(400, "Password must be at least 8 characters")
-    if len(password) > 128:
-        raise HTTPException(400, "Password too long")
+    if len(password.encode("utf-8")) > 72:
+        raise HTTPException(400, "Password must be at most 72 bytes")
     if password.lower() == username.lower():
         raise HTTPException(400, "Password cannot be the same as username")
 
