@@ -97,6 +97,32 @@ def detect_language(filename: str) -> str | None:
     return None
 
 
+VALID_SEVERITIES = ("Critical", "High", "Medium", "Low")
+
+
+def severity_breakdown(findings: list[dict]) -> dict[str, int]:
+    """Count findings by severity, treating unknown values as Low.
+
+    Custom rules and external tools can emit arbitrary severity strings;
+    callers must not crash on them after findings were already persisted.
+    """
+    counts = {severity: 0 for severity in VALID_SEVERITIES}
+    for finding in findings:
+        severity = finding.get("severity", "Low")
+        if severity not in counts:
+            severity = "Low"
+        counts[severity] += 1
+    return counts
+
+
+def finding_score(finding: dict) -> int:
+    """Return a numeric severity score, tolerating malformed values."""
+    try:
+        return int(finding.get("severity_score", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 class RiskEngine:
     """Maps findings to severities and computes the project security score.
 
@@ -257,7 +283,7 @@ class ScannerManager:
                 pass
 
         findings = _dedupe_all(findings)
-        findings.sort(key=lambda x: x.get("severity_score", 0), reverse=True)
+        findings.sort(key=finding_score, reverse=True)
         findings = findings[:max_findings]
 
         finding_ids = self.db.insert_findings(scan_id, findings)
@@ -318,9 +344,7 @@ class ScannerManager:
     def _build_summary(findings: list[dict], score: int) -> str:
         if not findings:
             return f"Scan complete. No vulnerabilities detected. Security score: {score}/100."
-        sev = {"Critical": 0, "High": 0, "Medium": 0, "Low": 0}
-        for f in findings:
-            sev[f.get("severity", "Low")] += 1
+        sev = severity_breakdown(findings)
         return (
             f"Found {len(findings)} findings: {sev['Critical']} critical, {sev['High']} high, "
             f"{sev['Medium']} medium, {sev['Low']} low. Security score: {score}/100."

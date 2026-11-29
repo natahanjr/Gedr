@@ -12,6 +12,26 @@ logger = logging.getLogger(__name__)
 
 _REGEX_TIMEOUT = 2  # seconds per regex execution
 _REGEX_COMPLEXITY_LIMIT = 500  # max characters in a pattern
+_VALID_SEVERITIES = ("Critical", "High", "Medium", "Low")
+_RULE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def _normalise_rule(rule: dict) -> dict | None:
+    """Validate/normalise a rule so findings always have usable metadata."""
+    if not isinstance(rule, dict):
+        logger.warning("Skipping malformed custom rule: %r", rule)
+        return None
+    severity = rule.get("severity", "Medium")
+    if severity not in _VALID_SEVERITIES:
+        logger.warning("Rule %s: invalid severity %r, using Medium", rule.get("id"), severity)
+        severity = "Medium"
+    try:
+        score = max(1, min(10, int(rule.get("severity_score", 5))))
+    except (TypeError, ValueError):
+        logger.warning("Rule %s: invalid severity_score %r, using 5",
+                       rule.get("id"), rule.get("severity_score"))
+        score = 5
+    return {**rule, "severity": severity, "severity_score": score}
 
 
 class CustomRuleEngine:
@@ -27,8 +47,11 @@ class CustomRuleEngine:
             try:
                 with open(rule_file, 'r') as f:
                     rule_data = yaml.safe_load(f)
-                    if rule_data:
-                        all_rules.append(rule_data)
+                    entries = rule_data if isinstance(rule_data, list) else [rule_data]
+                    for entry in entries:
+                        rule = _normalise_rule(entry)
+                        if rule:
+                            all_rules.append(rule)
             except Exception as e:
                 logger.warning("Error loading rule %s: %s", rule_file, e)
         return all_rules
@@ -84,14 +107,16 @@ class CustomRuleEngine:
             re.compile(pattern)
         except re.error as e:
             raise ValueError(f"Invalid regex pattern: {e}")
+        if not _RULE_ID_RE.fullmatch(rule_id):
+            raise ValueError("Invalid rule id: use letters, digits, _ and - only")
 
-        rule_data = {
+        rule_data = _normalise_rule({
             "id": rule_id,
             "title": title,
             "pattern": pattern,
             "severity": severity,
             **kwargs
-        }
+        })
         rule_file = self.rules_dir / f"{rule_id}.yaml"
         with open(rule_file, 'w') as f:
             yaml.dump(rule_data, f)

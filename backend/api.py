@@ -45,7 +45,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from starlette.background import BackgroundTask
 
 from ai.ai_agent import GedrAgent as _DirectAgent, get_fallback as _ai_fallback
-from backend.scanner_manager import ScannerManager
+from backend.scanner_manager import ScannerManager, finding_score, severity_breakdown
 from backend.path_security import validate_scan_path, PathSecurityError
 from backend.upload_validator import validate_upload, UploadValidationError
 from database.sqlite_manager import PostgresManager, _lock as _db_lock
@@ -494,10 +494,8 @@ def _run_ai_summary(scan_id: str) -> None:
         findings = db.get_findings(scan_id)
         if not findings:
             return
-        bd = {"Critical": 0, "High": 0, "Medium": 0, "Low": 0}
-        for f in findings:
-            bd[f.get("severity", "Low")] += 1
-        top = sorted(findings, key=lambda x: x.get("severity_score", 0), reverse=True)[:8]
+        bd = severity_breakdown(findings)
+        top = sorted(findings, key=finding_score, reverse=True)[:8]
         finding_lines = "\n".join(
             f"- [{f.get('severity')}] {f.get('title')} ({f.get('cwe', '-')}) "
             f"in {f.get('file')}:{f.get('line')}"
@@ -670,10 +668,8 @@ async def scan_summary(scan_id: str, user: dict | None = Depends(get_current_use
 
         # 2) Fallback: direct agent (works offline or with configured API key)
         if agent and agent.available:
-            bd = {"Critical": 0, "High": 0, "Medium": 0, "Low": 0}
-            for f in findings:
-                bd[f.get("severity", "Low")] += 1
-            top = sorted(findings, key=lambda x: x.get("severity_score", 0), reverse=True)[:8]
+            bd = severity_breakdown(findings)
+            top = sorted(findings, key=finding_score, reverse=True)[:8]
             finding_lines = "\n".join(
                 f"- [{f.get('severity')}] {f.get('title')} ({f.get('cwe', '-')}) in {f.get('file')}:{f.get('line')}"
                 for f in top
@@ -695,10 +691,8 @@ async def scan_summary(scan_id: str, user: dict | None = Depends(get_current_use
                 raise RuntimeError(f"AI summary failed: {e}")
         # No AI configured: build a deterministic summary from the data
         # so users still get an executive overview (never a silent 503).
-        bd = {"Critical": 0, "High": 0, "Medium": 0, "Low": 0}
-        for f in findings:
-            bd[f.get("severity", "Low")] += 1
-        top = sorted(findings, key=lambda x: x.get("severity_score", 0), reverse=True)[:3]
+        bd = severity_breakdown(findings)
+        top = sorted(findings, key=finding_score, reverse=True)[:3]
         top_lines = "; ".join(
             f"{f.get('title')} ({f.get('file')}:{f.get('line')})" for f in top
         ) or "none"
