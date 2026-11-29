@@ -216,7 +216,8 @@ class ScannerManager:
                     files.append(p)
         return files
 
-    def scan_path(self, source: Path, use_ai: bool = True, max_findings: int = 500) -> dict:
+    def scan_path(self, source: Path, use_ai: bool = True, max_findings: int = 500,
+                  owner_id: str = "") -> dict:
         """Run a full scan over a directory (or single file) and persist it.
 
         When ``source`` is a single file, only that file is scanned —
@@ -236,7 +237,7 @@ class ScannerManager:
 
         language = self._dominant_language(files) or "unknown"
 
-        project_id = self.db.create_project(project_name, language, str(scan_root))
+        project_id = self.db.create_project(project_name, language, str(scan_root), owner_id)
         scan_id = self.db.create_scan(project_id)
 
         findings: list[dict] = []

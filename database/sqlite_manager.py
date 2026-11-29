@@ -62,7 +62,8 @@ class SQLiteManager:
                         name TEXT NOT NULL,
                         language TEXT,
                         source_path TEXT,
-                        created_at TEXT NOT NULL
+                        created_at TEXT NOT NULL,
+                        owner_id TEXT DEFAULT ''
                     );
 
                     CREATE TABLE IF NOT EXISTS scans (
@@ -116,11 +117,13 @@ class SQLiteManager:
 
                     CREATE INDEX IF NOT EXISTS idx_findings_scan ON findings(scan_id);
                     CREATE INDEX IF NOT EXISTS idx_ai_finding ON ai_recommendations(finding_id);
+                    CREATE INDEX IF NOT EXISTS idx_projects_owner ON projects(owner_id);
                     """
                 )
                 # Idempotent column additions for existing databases.
                 for stmt in (
                     "ALTER TABLE scans ADD COLUMN ai_summary TEXT",
+                    "ALTER TABLE projects ADD COLUMN owner_id TEXT DEFAULT ''",
                 ):
                     try:
                         conn.execute(stmt)
@@ -157,38 +160,56 @@ class SQLiteManager:
                 conn.close()
 
     # ------------------------- Projects -------------------------
-    def create_project(self, name: str, language: str, source_path: str) -> str:
+    def create_project(self, name: str, language: str, source_path: str,
+                       owner_id: str = "") -> str:
         pid = uuid.uuid4().hex[:12]
         with _lock:
             conn = self._connect()
             try:
                 conn.execute(
-                    "INSERT INTO projects (id, name, language, source_path, created_at) VALUES (?,?,?,?,?)",
-                    (pid, name, language, str(source_path), utcnow()),
+                    "INSERT INTO projects (id, name, language, source_path, created_at, owner_id) "
+                    "VALUES (?,?,?,?,?,?)",
+                    (pid, name, language, str(source_path), utcnow(), owner_id or ""),
                 )
                 conn.commit()
             finally:
                 conn.close()
         return pid
 
-    def get_project(self, project_id: str):
+    def get_project(self, project_id: str, owner_id: str | None = None):
+        """Fetch a project, optionally restricted to a single owner.
+
+        ``owner_id=None`` means no ownership filter (admin / internal use).
+        """
         with _lock:
             conn = self._connect()
             try:
-                row = conn.execute(
-                    "SELECT * FROM projects WHERE id=?", (project_id,)
-                ).fetchone()
+                if owner_id is None:
+                    row = conn.execute(
+                        "SELECT * FROM projects WHERE id=?", (project_id,)
+                    ).fetchone()
+                else:
+                    row = conn.execute(
+                        "SELECT * FROM projects WHERE id=? AND owner_id=?",
+                        (project_id, owner_id),
+                    ).fetchone()
                 return dict(row) if row else None
             finally:
                 conn.close()
 
-    def list_projects(self):
+    def list_projects(self, owner_id: str | None = None):
         with _lock:
             conn = self._connect()
             try:
-                rows = conn.execute(
-                    "SELECT * FROM projects ORDER BY created_at DESC"
-                ).fetchall()
+                if owner_id is None:
+                    rows = conn.execute(
+                        "SELECT * FROM projects ORDER BY created_at DESC"
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        "SELECT * FROM projects WHERE owner_id=? ORDER BY created_at DESC",
+                        (owner_id,),
+                    ).fetchall()
                 return [dict(r) for r in rows]
             finally:
                 conn.close()

@@ -242,6 +242,34 @@ async def run_in_thread(fn, *args, **kwargs):
 
 
 # ----------------------------------------------------------------------
+# Ownership / authorization helpers
+# ----------------------------------------------------------------------
+def _owner_filter(user: dict | None) -> str | None:
+    """Return the owner id a request is restricted to, or None for all.
+
+    ``None`` is used for admins and for explicitly configured public mode.
+    """
+    if user is None or user.get("role") == "admin":
+        return None
+    return user.get("sub") or ""
+
+
+def _owned_project(user: dict | None, project_id: str) -> dict:
+    project = db.get_project(project_id, _owner_filter(user))
+    if not project:
+        raise HTTPException(404, "Project not found")
+    return project
+
+
+def _owned_scan(user: dict | None, scan_id: str) -> dict:
+    scan = db.get_scan(scan_id)
+    if not scan:
+        raise HTTPException(404, "Scan not found")
+    _owned_project(user, scan["project_id"])
+    return scan
+
+
+# ----------------------------------------------------------------------
 # Authentication Endpoints
 # ----------------------------------------------------------------------
 @app.post("/api/auth/login")
@@ -353,7 +381,9 @@ async def scan_external(
         result = manager.run_connector(connector, target.strip())
         if not result.success:
             raise RuntimeError(f"{connector} scan failed: {result.error}")
-        project_id = db.create_project(f"External: {connector}", connector, target)
+        project_id = db.create_project(
+            f"External: {connector}", connector, target, current_user["sub"]
+        )
         scan_id = db.create_scan(project_id)
         findings = result.findings
         finding_ids = db.insert_findings(scan_id, findings)
@@ -407,7 +437,9 @@ async def scan_upload(
 
         def _do_scan():
             try:
-                return manager.scan_path(dest, use_ai=False)
+                return manager.scan_path(
+                    dest, use_ai=False, owner_id=(user or {}).get("sub", "")
+                )
             finally:
                 shutil.rmtree(tmp, ignore_errors=True)
 
@@ -446,7 +478,9 @@ async def scan_project(
         raise HTTPException(400, f"Invalid scan path: {str(e)}")
 
     # Heavy filesystem walk + tool execution happens off the event loop.
-    result = await run_in_thread(manager.scan_path, p, use_ai=False)
+    result = await run_in_thread(
+        manager.scan_path, p, use_ai=False, owner_id=(user or {}).get("sub", "")
+    )
 
     if use_ai and result.get("scan_id"):
         background.add_task(_run_ai_enrichment, result["scan_id"])
@@ -529,7 +563,7 @@ def _run_ai_summary(scan_id: str) -> None:
 # ----------------------------------------------------------------------
 @app.get("/api/projects")
 def list_projects(user: dict | None = Depends(get_current_user_optional)):
-    projects = db.list_projects()
+    projects = db.list_projects(_owner_filter(user))
     out = []
     for pr in projects:
         scans = db.list_scans(pr["id"])
@@ -541,18 +575,14 @@ def list_projects(user: dict | None = Depends(get_current_user_optional)):
 
 @app.get("/api/projects/{project_id}")
 def get_project(project_id: str, user: dict | None = Depends(get_current_user_optional)):
-    project = db.get_project(project_id)
-    if not project:
-        raise HTTPException(404, "Project not found")
+    project = _owned_project(user, project_id)
     return {**project, "scans": db.list_scans(project_id)}
 
 
 # ----------------------------------------------------------------------
 @app.get("/api/scans/{scan_id}")
 def get_scan(scan_id: str, user: dict | None = Depends(get_current_user_optional)):
-    scan = db.get_scan(scan_id)
-    if not scan:
-        raise HTTPException(404, "Scan not found")
+    scan = _owned_scan(user, scan_id)
     findings = db.get_findings(scan_id)
     enriched = []
     for f in findings:
@@ -573,9 +603,7 @@ async def run_ai_analysis(scan_id: str, user: dict | None = Depends(get_current_
     to the local agent run on a worker thread so the event loop is
     not blocked for the duration of the LLM calls.
     """
-    scan = db.get_scan(scan_id)
-    if not scan:
-        raise HTTPException(404, "Scan not found")
+    scan = _owned_scan(user, scan_id)
 
     findings = db.get_findings(scan_id)
     if not findings:
@@ -639,9 +667,7 @@ async def scan_summary(scan_id: str, user: dict | None = Depends(get_current_use
     Runs on a worker thread so the event loop is not blocked while the
     LLM completes a potentially long summary generation.
     """
-    scan = db.get_scan(scan_id)
-    if not scan:
-        raise HTTPException(404, "Scan not found")
+    scan = _owned_scan(user, scan_id)
     findings = db.get_findings(scan_id)
     score = scan.get("security_score", 0)
     grade = manager.risk.grade(score)
@@ -723,9 +749,7 @@ async def run_autofix(
     if current_user["role"] != "admin":
         raise HTTPException(status_code=403, detail="Only admins can apply auto-fixes")
 
-    scan = db.get_scan(scan_id)
-    if not scan:
-        raise HTTPException(404, "Scan not found")
+    scan = _owned_scan(current_user, scan_id)
 
     findings = db.get_findings(scan_id)
     fixes = []
@@ -758,9 +782,7 @@ async def run_autofix(
 
 @app.get("/api/scans/{scan_id}/report")
 async def download_report(scan_id: str, user: dict | None = Depends(get_current_user_optional)):
-    scan = db.get_scan(scan_id)
-    if not scan:
-        raise HTTPException(404, "Scan not found")
+    scan = _owned_scan(user, scan_id)
     project = db.get_project(scan["project_id"])
     findings = db.get_findings(scan_id)
     recs = {}
