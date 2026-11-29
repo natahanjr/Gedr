@@ -20,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
@@ -245,16 +245,25 @@ class ReportModel:
         self._compute_aggregates()
 
         # ---- integrity digest over the normalised inputs -------------------
+        # Hash the full sanitised content that actually reaches the report:
+        # project identity, scan metadata/summary, every finding field
+        # (including evidence and description) and every recommendation.
         canonical = json.dumps({
-            "project": {k: self.meta.__dict__.get(k) for k in ()},
-            "scan": {k: scan.get(k) for k in ("id", "security_score", "files_scanned",
-                                              "status", "ai_enabled")},
-            "findings": [
-                [fm.title, fm.severity, fm.score, fm.file, fm.line,
-                 fm.scanner, fm.rule_id, fm.cwe, fm.owasp]
-                for fm in self.findings
-            ],
-            "recommendation_count": len(self.recommendations),
+            "project": {
+                "name": self.meta.project_name,
+                "language": self.meta.project_language,
+                "source_path": self.meta.project_path,
+            },
+            "scan": {
+                k: scan.get(k) for k in (
+                    "id", "security_score", "files_scanned", "status",
+                    "ai_enabled", "summary", "started_at", "finished_at",
+                )
+            },
+            "findings": [asdict(fm) for fm in self.findings],
+            "recommendations": {
+                uid: asdict(rec) for uid, rec in self.recommendations.items()
+            },
         }, sort_keys=True, default=str)
         self.meta.data_digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
