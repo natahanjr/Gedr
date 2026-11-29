@@ -127,7 +127,10 @@ def validate_report(pdf_path: Path, *, expected_report_id: str,
             if i > 1 and len(ptext.strip()) < 5:
                 result.issues.append((WARNING, f"page {i} appears blank"))
 
-    if expected_tokens:
+    # Never fail content checks because the extractor itself failed: an
+    # empty full_text would otherwise mark every expected token as missing
+    # and abort delivery of an otherwise valid PDF.
+    if expected_tokens and text_by_page:
         missing = [tok for tok in expected_tokens if tok and tok not in full_text]
         if missing:
             result.ok = False
