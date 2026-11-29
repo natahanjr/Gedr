@@ -8,8 +8,8 @@ description reaches the PDF it passes through `sanitize()`, which:
 1. normalises unicode to a PDF-safe subset,
 2. strips control characters,
 3. redacts credential-looking material (API keys, tokens, passwords,
-   private keys, JWTs, basic-auth URLs) while preserving enough context
-   for the reader to understand what was found.
+   private keys, JWTs, basic-auth URLs). The surrounding code remains
+   readable, but secret values are never partially disclosed.
 
 Redaction is conservative: anything that *looks* like a secret is masked
 even if the pattern might occasionally match benign text. Over-redaction in
@@ -42,10 +42,18 @@ _SECRET_PATTERNS: list[tuple[re.Pattern, int]] = [
         r"(-----BEGIN [A-Z ]*PRIVATE KEY-----)[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----)"), 0),
     # Basic-auth style URLs: scheme://user:secret@host
     (re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^\s/:@]+:)([^\s/@]{3,})(@)"), 2),
-    # key = "value" assignments for credential-ish key names
+    # key = "value with spaces" assignments for credential-ish key names.
+    # The whole quoted value is masked, not just its first whitespace token.
     (re.compile(
         r"((?:api[_-]?key|apikey|access[_-]?key|secret[_-]?(?:key)?|auth[_-]?token|"
-        r"token|passwd|password|pwd|client[_-]?secret)\s*[:=]\s*[\"']?)"
+        r"client[_-]?(?:key|secret)|private[_-]?key|credentials?|session|"
+        r"token|passwd|password|pwd)\s*[:=]\s*)([\"'])([^\n\"']{4,})\2",
+        re.IGNORECASE), 3),
+    # Unquoted key = value assignments (stop at whitespace/delimiters).
+    (re.compile(
+        r"((?:api[_-]?key|apikey|access[_-]?key|secret[_-]?(?:key)?|auth[_-]?token|"
+        r"client[_-]?(?:key|secret)|private[_-]?key|credentials?|session|"
+        r"token|passwd|password|pwd)\s*[:=]\s*[\"']?)"
         r"([^\s\"',;)]{6,})", re.IGNORECASE), 2),
     # Authorization: Bearer <token>
     (re.compile(r"(?i)\b(bearer\s+)([A-Za-z0-9._+\-/]{10,})"), 2),
@@ -55,12 +63,8 @@ _REDACT_CHAR = "\u2588"  # full block
 
 
 def _mask(secret: str) -> str:
-    """Mask a secret but keep a short prefix/suffix so context survives."""
-    if len(secret) <= 8:
-        return _REDACT_CHAR * max(len(secret), 4)
-    head, tail = secret[:4], secret[-2:]
-    body = _REDACT_CHAR * min(max(len(secret) - 6, 4), 24)
-    return f"{head}{body}{tail}"
+    """Fully mask a secret value; context comes from the surrounding code."""
+    return _REDACT_CHAR * min(max(len(secret), 4), 32)
 
 
 def _redact(text: str) -> str:
