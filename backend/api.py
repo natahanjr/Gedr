@@ -629,7 +629,10 @@ async def run_ai_analysis(scan_id: str, user: dict | None = Depends(get_current_
                     for item in data.get("results", []):
                         fid = item.get("finding_id")
                         rec = item.get("analysis", {})
-                        if fid and rec and rec.get("explanation") and rec.get("model") != "offline fallback":
+                        # Keep offline/rule-based analyses too: dropping them
+                        # here silently loses all recommendations in the
+                        # default Docker setup when no API key is configured.
+                        if fid and rec and rec.get("explanation"):
                             try:
                                 db.save_ai_recommendation(
                                     fid, {**rec, "model": rec.get("model", "ai-service")}
