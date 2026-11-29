@@ -112,14 +112,14 @@ class CustomScannerConnector(ScannerConnector):
                 return ScanResult(
                     scanner_name=self.name, success=False,
                     findings=[], error=f"Command failed (rc={proc.returncode}): {stderr[:500]}",
-                    raw=stderr,
+                    raw_output=stderr,
                 )
 
             findings = self._parse_output(raw_output, output_format)
 
             return ScanResult(
                 scanner_name=self.name, success=True,
-                findings=findings, raw=raw_output,
+                findings=findings, raw_output=raw_output,
                 metadata={"command": cmd, "returncode": proc.returncode},
             )
         except subprocess.TimeoutExpired:

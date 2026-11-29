@@ -225,7 +225,7 @@ class OpenVASConnector(ScannerConnector):
                 return ScanResult(
                     scanner_name=self.name, success=False,
                     findings=[], error="Failed to create OpenVAS target",
-                    raw=t_out.stdout,
+                    raw_output=t_out.stdout,
                 )
 
             # Create task
@@ -245,7 +245,7 @@ class OpenVASConnector(ScannerConnector):
                 return ScanResult(
                     scanner_name=self.name, success=False,
                     findings=[], error="Failed to create OpenVAS task",
-                    raw=t_out.stdout,
+                    raw_output=t_out.stdout,
                 )
 
             # Start task
@@ -278,7 +278,7 @@ class OpenVASConnector(ScannerConnector):
                 scanner_name=self.name,
                 success=True,
                 findings=findings,
-                raw=r_out.stdout,
+                raw_output=r_out.stdout,
                 metadata={"task_id": task_id, "target_id": target_id},
             )
 
